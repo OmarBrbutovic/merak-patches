@@ -36,9 +36,7 @@ private const val AUTHENTICATOR_SIGNATURE = "38918a453d07199354f8b19af05ec6562ce
  * Derived from the strings in the app. Library module names, metadata keys and
  * AIDL interface descriptors are intentionally not included.
  *
- * Anything not listed here stays with Google Play services if it is installed. Notably the
- * ML Kit code scanner (adding codes by QR code), its module install service and dynamite
- * modules, which GmsCore does not implement and Google Play services provides to any app.
+ * Anything not listed here stays with Google Play services if it is installed.
  */
 private val GMS_IDENTIFIERS = setOf(
     // Service and intent actions.
@@ -46,6 +44,12 @@ private val GMS_IDENTIFIERS = setOf(
     "com.google.android.gms.audit.service.START",
     "com.google.android.gms.auth.aang.events.services.START",
     "com.google.android.gms.auth.account.data.service.START",
+    // ML Kit code scanner ("Scan a QR code"). GmsCore implements both the module install service,
+    // which the scanner asks first, and the scanner screen. Splitting the scanner between GmsCore
+    // and Google Play services fails, as the Google Play services package name is replaced in the
+    // shared client code it uses (version check, service package).
+    "com.google.android.gms.chimera.container.moduleinstall.ModuleInstallService.START",
+    "com.google.android.gms.mlkit.ACTION_SCAN_BARCODE",
     "com.google.android.gms.clearcut.sampler.service.START",
     "com.google.android.gms.clearcut.service.START",
     "com.google.android.gms.common.telemetry.notification.service.START",
@@ -75,9 +79,6 @@ private val GMS_URI_AUTHORITIES = listOf(
     "com.google.android.gms.phenotype",
     "com.google.android.gsf.gservices",
 )
-
-/** Uses Google Play services directly, as it is a public API that GmsCore does not implement. */
-private const val CODE_SCANNER_ACTIVITY = "Lcom/google/mlkit/vision/codescanner/internal/GmsBarcodeScanningDelegateActivity;"
 
 private fun String.toGmsCoreVendor() = replaceFirst("com.google", GMS_CORE_VENDOR)
 
@@ -187,7 +188,6 @@ val gmsCoreSupportPatch = patch(
         // Classes that must keep using Google Play services. Extension classes are never rewritten,
         // as they reference both packages on purpose.
         val keepGooglePlayServices = setOf(
-            CODE_SCANNER_ACTIVITY,
             DynamiteModuleFingerprint.originalClassDef.type,
         )
 
