@@ -2,8 +2,12 @@ package app.merak.patches.authenticator.gms
 
 import app.morphe.patcher.StringComparisonType
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.removeInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.patch.stringOption
@@ -13,6 +17,7 @@ import app.morphe.patcher.util.returnEarly
 import app.merak.patches.authenticator.shared.AUTHENTICATOR_PACKAGE_NAME
 import app.merak.patches.authenticator.shared.MainActivityOnCreateFingerprint
 import app.merak.patches.shared.Constants.COMPATIBILITY_GOOGLE_AUTHENTICATOR
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -227,6 +232,41 @@ val gmsCoreSupportPatch = patch(
             0,
             "invoke-static { p0 }, $EXTENSION_CLASS->checkGmsCore(Landroid/app/Activity;)V",
         )
+
+        // endregion
+
+        // region Sync accounts when the app returns to the foreground.
+
+        // With Google Play services, the app is told when the accounts change on another device
+        // ("MDI sync"). GmsCore does not implement that, so without this the app only syncs when it
+        // starts or on pull to refresh, and accounts added elsewhere are missing until a restart.
+        // The extension starts the app's own sync whenever the app comes back to the foreground.
+        val syncMethod = OtpSyncFingerprint.method
+        val syncServiceType = syncMethod.definingClass
+
+        OtpSyncFingerprint.classDef.methods.filter { it.name == "<init>" }.forEach { constructor ->
+            val returnIndex = constructor.implementation!!.instructions.indexOfLast {
+                it.opcode == Opcode.RETURN_VOID
+            }
+            if (returnIndex < 0) throw PatchException("Could not find the end of the sync service constructor")
+            constructor.addInstruction(
+                returnIndex,
+                "invoke-static { p0 }, $EXTENSION_CLASS->onSyncServiceCreated(Ljava/lang/Object;)V",
+            )
+        }
+
+        // Bridge that calls the app's sync, which the extension cannot reference by name.
+        mutableClassDefBy(EXTENSION_CLASS).methods.firstOrNull { it.name == "sync" }?.apply {
+            removeInstructions(0, implementation!!.instructions.size)
+            addInstructions(
+                0,
+                """
+                    check-cast p0, $syncServiceType
+                    invoke-virtual { p0, p1 }, $syncMethod
+                    return-void
+                """,
+            )
+        } ?: throw PatchException("Extension bridge not found: sync")
 
         // endregion
     }
